@@ -150,12 +150,25 @@ class PDFPageLeaf extends PDFDict {
     Font.set(name, fontDictRef);
   }
 
-  newFontDictionaryKey(tag: string): PDFName {
+  newFontDictionaryKey(_tag: string): PDFName {
     const { Font } = this.normalizedEntries();
-    return Font.uniqueKey(tag);
+    let index = 1;
+    let key = PDFName.of(`F${index}`);
+    while (Font.has(key)) {
+      index += 1;
+      key = PDFName.of(`F${index}`);
+    }
+    return key;
   }
 
   newFontDictionary(tag: string, fontDictRef: PDFRef): PDFName {
+    const { Font } = this.normalizedEntries();
+    const entries = Font.entries();
+    for (let idx = 0, len = entries.length; idx < len; idx++) {
+      const [fontKey, value] = entries[idx];
+      if (value === fontDictRef) return fontKey;
+    }
+
     const key = this.newFontDictionaryKey(tag);
     this.setFontDictionary(key, fontDictRef);
     return key;

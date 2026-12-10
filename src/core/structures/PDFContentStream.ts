@@ -17,6 +17,7 @@ class PDFContentStream extends PDFFlateStream {
 
   push(...operators: PDFOperator[]): void {
     this.operators.push(...operators);
+    this.contentsCache.invalidate();
   }
 
   clone(context?: PDFContext): PDFContentStream {

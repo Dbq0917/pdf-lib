@@ -42,6 +42,7 @@ import {
   Base64SaveOptions,
   LoadOptions,
   CreateOptions,
+  CopyPagesOptions,
   EmbedFontOptions,
   SetTitleOptions,
 } from 'src/api/PDFDocumentOptions';
@@ -184,6 +185,7 @@ export default class PDFDocument {
   private readonly pageMap: Map<PDFPageLeaf, PDFPage>;
   private readonly formCache: Cache<PDFForm>;
   private readonly fonts: PDFFont[];
+  private readonly fontAliases: Map<PDFFont, PDFFont>;
   private readonly images: PDFImage[];
   private readonly embeddedPages: PDFEmbeddedPage[];
   private readonly embeddedFiles: PDFEmbeddedFile[];
@@ -205,6 +207,7 @@ export default class PDFDocument {
     this.pageMap = new Map();
     this.formCache = Cache.populatedBy(this.getOrCreateForm);
     this.fonts = [];
+    this.fontAliases = new Map();
     this.images = [];
     this.embeddedPages = [];
     this.embeddedFiles = [];
@@ -715,13 +718,34 @@ export default class PDFDocument {
    * pdfDoc.insertPage(0, ninetiethPage)
    * pdfDoc.addPage(firstPage)
    * ```
+   *
+   * Copied pages are normalized to the destination document's first page size
+   * (or A4 for an empty document) and their content is scaled to fit. Pass
+   * `{ size: null }` to preserve the source page dimensions.
+   *
    * @param srcDoc The document from which pages should be copied.
    * @param indices The indices of the pages that should be copied.
+   * @param options The options to be used when copying pages.
    * @returns Resolves with an array of pages copied into this document.
    */
-  async copyPages(srcDoc: PDFDocument, indices: number[]): Promise<PDFPage[]> {
+  async copyPages(
+    srcDoc: PDFDocument,
+    indices: number[],
+    options: CopyPagesOptions = {},
+  ): Promise<PDFPage[]> {
     assertIs(srcDoc, 'srcDoc', [[PDFDocument, 'PDFDocument']]);
     assertIs(indices, 'indices', [Array]);
+    if (options.size !== undefined && options.size !== null) {
+      assertIs(options.size, 'options.size', [Array]);
+    }
+    assertOrUndefined(options.scaleContent, 'options.scaleContent', [
+      'boolean',
+    ]);
+
+    const targetSize =
+      options.size === null ? undefined : options.size || this.getPageSize();
+    const scaleContent = options.scaleContent ?? true;
+
     await srcDoc.flush();
     const copier = PDFObjectCopier.for(srcDoc.context, this.context);
     const srcPages = srcDoc.getPages();
@@ -730,9 +754,20 @@ export default class PDFDocument {
       const srcPage = srcPages[indices[idx]];
       const copiedPage = copier.copy(srcPage.node);
       const ref = this.context.register(copiedPage);
-      copiedPages[idx] = PDFPage.of(copiedPage, ref, this);
+      const page = PDFPage.of(copiedPage, ref, this);
+      if (targetSize) page.normalizeSize(targetSize, scaleContent);
+      copiedPages[idx] = page;
     }
     return copiedPages;
+  }
+
+  private getPageSize(): [number, number] {
+    const pages = this.getPages();
+    if (pages.length > 0) {
+      const { width, height } = pages[0].getSize();
+      return [width, height];
+    }
+    return PageSizes.A4;
   }
 
   /**
@@ -751,7 +786,9 @@ export default class PDFDocument {
    */
   async copy(): Promise<PDFDocument> {
     const pdfCopy = await PDFDocument.create();
-    const contentPages = await pdfCopy.copyPages(this, this.getPageIndices());
+    const contentPages = await pdfCopy.copyPages(this, this.getPageIndices(), {
+      size: null,
+    });
 
     for (let idx = 0, len = contentPages.length; idx < len; idx++) {
       pdfCopy.addPage(contentPages[idx]);
@@ -995,6 +1032,24 @@ export default class PDFDocument {
     this.fonts.push(pdfFont);
 
     return pdfFont;
+  }
+
+  /**
+   * Return a font that can be referenced by this document. If the font belongs
+   * to another document, a local alias sharing the same encoding/subset state
+   * is created and registered for embedding.
+   */
+  getOrEmbedFont(font: PDFFont): PDFFont {
+    assertIs(font, 'font', [[PDFFont, 'PDFFont']]);
+    if (font.doc === this) return font;
+
+    let alias = this.fontAliases.get(font);
+    if (!alias) {
+      alias = font.embedInDocument(this);
+      this.fontAliases.set(font, alias);
+      this.fonts.push(alias);
+    }
+    return alias;
   }
 
   /**

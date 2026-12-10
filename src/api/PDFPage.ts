@@ -220,6 +220,23 @@ export default class PDFPage {
   }
 
   /**
+   * Resize this page to a target size, optionally scaling its content and
+   * annotations to fit the new dimensions.
+   */
+  normalizeSize([width, height]: [number, number], scaleContent = true): void {
+    const current = this.getSize();
+    if (current.width === width && current.height === height) return;
+
+    const xScale = width / current.width;
+    const yScale = height / current.height;
+    this.setSize(width, height);
+    if (scaleContent) {
+      this.scaleContent(xScale, yScale);
+      this.scaleAnnotations(xScale, yScale);
+    }
+  }
+
+  /**
    * Resize this page by increasing or decreasing its width. For example:
    * ```js
    * page.setWidth(250)
@@ -696,10 +713,10 @@ export default class PDFPage {
    * @param font The default font to be used when drawing text on this page.
    */
   setFont(font: PDFFont): void {
-    // TODO: Reuse image Font name if we've already added this image to Resources.Fonts
     assertIs(font, 'font', [[PDFFont, 'PDFFont']]);
-    this.font = font;
-    this.fontKey = this.node.newFontDictionary(this.font.name, this.font.ref);
+    const docFont = this.doc.getOrEmbedFont(font);
+    this.font = docFont;
+    this.fontKey = this.node.newFontDictionary(docFont.name, docFont.ref);
   }
 
   /**

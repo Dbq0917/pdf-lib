@@ -33,6 +33,16 @@ export interface CreateOptions {
   updateMetadata?: boolean;
 }
 
+export interface CopyPagesOptions {
+  /**
+   * Page size to use for copied pages. Defaults to the destination document's
+   * first page size, or A4 when the destination is still empty. Pass `null` to
+   * preserve the source page size.
+   */
+  size?: [number, number] | null;
+  scaleContent?: boolean;
+}
+
 export interface EmbedFontOptions {
   subset?: boolean;
   customName?: string;

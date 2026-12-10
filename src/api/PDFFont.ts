@@ -2,6 +2,7 @@ import Embeddable from 'src/api//Embeddable';
 import PDFDocument from 'src/api/PDFDocument';
 import {
   CustomFontEmbedder,
+  CustomFontSubsetEmbedder,
   PDFHexString,
   PDFRef,
   StandardFontEmbedder,
@@ -39,6 +40,7 @@ export default class PDFFont implements Embeddable {
   readonly name: string;
 
   private modified = true;
+  private embeddedRevision = -1;
   private readonly embedder: FontEmbedder;
 
   private constructor(ref: PDFRef, doc: PDFDocument, embedder: FontEmbedder) {
@@ -68,8 +70,14 @@ export default class PDFFont implements Embeddable {
    */
   encodeText(text: string): PDFHexString {
     assertIs(text, 'text', ['string']);
-    this.modified = true;
-    return this.embedder.encodeText(text);
+    const encodedText = this.embedder.encodeText(text);
+    if (
+      this.embedder instanceof CustomFontSubsetEmbedder &&
+      this.embedder.getRevision() !== this.embeddedRevision
+    ) {
+      this.modified = true;
+    }
+    return encodedText;
   }
 
   /**
@@ -136,6 +144,17 @@ export default class PDFFont implements Embeddable {
   }
 
   /**
+   * Create a document-local alias for this font. Fonts can safely be shared
+   * between documents, but their PDF object references are document specific.
+   * The alias keeps the same subset and encoding state while allowing the font
+   * to be embedded into another document.
+   */
+  embedInDocument(doc: PDFDocument): PDFFont {
+    if (doc === this.doc) return this;
+    return PDFFont.of(doc.context.nextRef(), doc, this.embedder);
+  }
+
+  /**
    * > **NOTE:** You probably don't need to call this method directly. The
    * > [[PDFDocument.save]] and [[PDFDocument.saveAsBase64]] methods will
    * > automatically ensure all fonts get embedded.
@@ -145,9 +164,11 @@ export default class PDFFont implements Embeddable {
    * @returns Resolves when the embedding is complete.
    */
   async embed(): Promise<void> {
-    // TODO: Cleanup orphan embedded objects if a font is embedded multiple times...
     if (this.modified) {
       await this.embedder.embedIntoContext(this.doc.context, this.ref);
+      if (this.embedder instanceof CustomFontEmbedder) {
+        this.embeddedRevision = this.embedder.getRevision();
+      }
       this.modified = false;
     }
   }

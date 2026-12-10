@@ -3,6 +3,7 @@ import { Font, Fontkit, Glyph, TypeFeatures } from 'src/types/fontkit';
 import { createCmap } from 'src/core/embedders/CMap';
 import { deriveFontFlags } from 'src/core/embedders/FontFlags';
 import PDFHexString from 'src/core/objects/PDFHexString';
+import PDFObject from 'src/core/objects/PDFObject';
 import PDFRef from 'src/core/objects/PDFRef';
 import PDFString from 'src/core/objects/PDFString';
 import PDFContext from 'src/core/PDFContext';
@@ -38,6 +39,9 @@ class CustomFontEmbedder {
 
   protected baseFontName: string;
   protected glyphCache: Cache<Glyph[]>;
+
+  private readonly fontRefs = new Map<PDFContext, FontRefs>();
+  private revision = 0;
 
   protected constructor(
     font: Font,
@@ -104,9 +108,15 @@ class CustomFontEmbedder {
     return (1000 * height) / (yTop - yBottom);
   }
 
+  getRevision(): number {
+    return this.revision;
+  }
+
   embedIntoContext(context: PDFContext, ref?: PDFRef): Promise<PDFRef> {
-    this.baseFontName =
-      this.customName || context.addRandomSuffix(this.fontName);
+    if (!this.baseFontName) {
+      this.baseFontName =
+        this.customName || context.addRandomSuffix(this.fontName);
+    }
     return this.embedFontDict(context, ref);
   }
 
@@ -114,6 +124,7 @@ class CustomFontEmbedder {
     context: PDFContext,
     ref?: PDFRef,
   ): Promise<PDFRef> {
+    const refs = this.getFontRefs(context);
     const cidFontDictRef = await this.embedCIDFontDict(context);
     const unicodeCMapRef = this.embedUnicodeCmap(context);
 
@@ -126,12 +137,13 @@ class CustomFontEmbedder {
       ToUnicode: unicodeCMapRef,
     });
 
-    if (ref) {
-      context.assign(ref, fontDict);
-      return ref;
-    } else {
-      return context.register(fontDict);
-    }
+    const fontDictRef = this.embedOrAssign(
+      context,
+      ref || refs.fontDict,
+      fontDict,
+    );
+    refs.fontDict = fontDictRef;
+    return fontDictRef;
   }
 
   protected isCFF(): boolean {
@@ -139,6 +151,7 @@ class CustomFontEmbedder {
   }
 
   protected async embedCIDFontDict(context: PDFContext): Promise<PDFRef> {
+    const refs = this.getFontRefs(context);
     const fontDescriptorRef = await this.embedFontDescriptor(context);
 
     const cidFontDict = context.obj({
@@ -155,10 +168,17 @@ class CustomFontEmbedder {
       W: this.computeWidths(),
     });
 
-    return context.register(cidFontDict);
+    const cidFontDictRef = this.embedOrAssign(
+      context,
+      refs.cidFontDict,
+      cidFontDict,
+    );
+    refs.cidFontDict = cidFontDictRef;
+    return cidFontDictRef;
   }
 
   protected async embedFontDescriptor(context: PDFContext): Promise<PDFRef> {
+    const refs = this.getFontRefs(context);
     const fontStreamRef = await this.embedFontStream(context);
 
     const { scale } = this;
@@ -183,7 +203,13 @@ class CustomFontEmbedder {
       [this.isCFF() ? 'FontFile3' : 'FontFile2']: fontStreamRef,
     });
 
-    return context.register(fontDescriptor);
+    const fontDescriptorRef = this.embedOrAssign(
+      context,
+      refs.fontDescriptor,
+      fontDescriptor,
+    );
+    refs.fontDescriptor = fontDescriptorRef;
+    return fontDescriptorRef;
   }
 
   protected async serializeFont(): Promise<Uint8Array> {
@@ -191,20 +217,38 @@ class CustomFontEmbedder {
   }
 
   protected async embedFontStream(context: PDFContext): Promise<PDFRef> {
+    const refs = this.getFontRefs(context);
     const fontStream = context.flateStream(await this.serializeFont(), {
       Subtype: this.isCFF() ? 'CIDFontType0C' : undefined,
     });
-    return context.register(fontStream);
+    const fontStreamRef = this.embedOrAssign(
+      context,
+      refs.fontStream,
+      fontStream,
+    );
+    refs.fontStream = fontStreamRef;
+    return fontStreamRef;
   }
 
   protected embedUnicodeCmap(context: PDFContext): PDFRef {
+    const refs = this.getFontRefs(context);
     const cmap = createCmap(this.glyphCache.access(), this.glyphId.bind(this));
     const cmapStream = context.flateStream(cmap);
-    return context.register(cmapStream);
+    const unicodeCMapRef = this.embedOrAssign(
+      context,
+      refs.unicodeCmap,
+      cmapStream,
+    );
+    refs.unicodeCmap = unicodeCMapRef;
+    return unicodeCMapRef;
   }
 
   protected glyphId(glyph?: Glyph): number {
     return glyph ? glyph.id : -1;
+  }
+
+  protected markModified(): void {
+    this.revision += 1;
   }
 
   protected computeWidths(): (number | number[])[] {
@@ -244,6 +288,35 @@ class CustomFontEmbedder {
     }
     return sortedUniq(glyphs.sort(byAscendingId), (g) => g.id);
   };
+
+  private getFontRefs(context: PDFContext): FontRefs {
+    let refs = this.fontRefs.get(context);
+    if (!refs) {
+      refs = {};
+      this.fontRefs.set(context, refs);
+    }
+    return refs;
+  }
+
+  private embedOrAssign(
+    context: PDFContext,
+    existingRef: PDFRef | undefined,
+    object: PDFObject,
+  ): PDFRef {
+    if (existingRef) {
+      context.assign(existingRef, object);
+      return existingRef;
+    }
+    return context.register(object);
+  }
+}
+
+interface FontRefs {
+  fontDict?: PDFRef;
+  cidFontDict?: PDFRef;
+  fontDescriptor?: PDFRef;
+  fontStream?: PDFRef;
+  unicodeCmap?: PDFRef;
 }
 
 export default CustomFontEmbedder;

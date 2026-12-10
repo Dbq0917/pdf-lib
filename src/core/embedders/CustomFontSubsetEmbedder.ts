@@ -46,9 +46,11 @@ class CustomFontSubsetEmbedder extends CustomFontEmbedder {
   encodeText(text: string): PDFHexString {
     const { glyphs } = this.font.layout(text, this.fontFeatures);
     const hexCodes = new Array(glyphs.length);
+    let modified = false;
 
     for (let idx = 0, len = glyphs.length; idx < len; idx++) {
       const glyph = glyphs[idx];
+      if (!this.glyphIdMap.has(glyph.id)) modified = true;
       const subsetGlyphId = this.subset.includeGlyph(glyph);
 
       this.glyphs[subsetGlyphId - 1] = glyph;
@@ -58,6 +60,7 @@ class CustomFontSubsetEmbedder extends CustomFontEmbedder {
     }
 
     this.glyphCache.invalidate();
+    if (modified) this.markModified();
     return PDFHexString.of(hexCodes.join(''));
   }
 
